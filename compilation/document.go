@@ -5,6 +5,6 @@ type Document struct {
 	Info       Info            `json:"info" yaml:"info"`
 	Servers    []Server        `json:"servers,omitempty"`
 	Tags       Tags            `json:"tags" yaml:"tags"`
-	Components Components      `json:"components,omitempty" yaml:"components,omitempty"`
+	Components Components      `json:"components" yaml:"components,omitempty"`
 	Paths      map[string]Path `json:"paths,omitempty" yaml:"paths,omitempty"`
 }

@@ -19,8 +19,8 @@ func extractBetween(s string, left, right string) (string, bool) {
 }
 
 func parseArraySize(expr string) (min, max uint, err error) {
-	opPos := strings.Index(expr, ":")
-	if opPos == -1 {
+	before, after, ok := strings.Cut(expr, ":")
+	if !ok {
 		val, err := strconv.ParseUint(expr, 10, 64)
 		if err != nil {
 			return 0, 0, err
@@ -28,12 +28,12 @@ func parseArraySize(expr string) (min, max uint, err error) {
 		return 0, uint(val), nil
 	}
 
-	minVal, err := strconv.ParseUint(expr[:opPos], 10, 64)
+	minVal, err := strconv.ParseUint(before, 10, 64)
 	if err != nil {
 		return 0, 0, err
 	}
 
-	maxVal, err := strconv.ParseUint(expr[opPos+1:], 10, 64)
+	maxVal, err := strconv.ParseUint(after, 10, 64)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -46,9 +46,9 @@ func applyArrayParams(schema *Schema, arrExpr string) error {
 		return nil
 	}
 
-	params := strings.Split(arrExpr, ",")
+	params := strings.SplitSeq(arrExpr, ",")
 
-	for _, param := range params {
+	for param := range params {
 		param = strings.TrimSpace(param)
 		if param == "" {
 			continue
@@ -125,8 +125,9 @@ func parseArraySchema(element SchemaOrRef, reader *strings.Reader) (Schema, erro
 	return schema, nil
 }
 
+//go:fix inline
 func valToPtr[T any](value T) *T {
-	return &value
+	return new(value)
 }
 
 func parseRange(schema *Schema, param string) error {
@@ -144,7 +145,7 @@ func parseRange(schema *Schema, param string) error {
 		if err != nil {
 			return err
 		}
-		left = valToPtr(int(val))
+		left = new(int(val))
 	}
 
 	// Parse right side
@@ -153,7 +154,7 @@ func parseRange(schema *Schema, param string) error {
 		if err != nil {
 			return err
 		}
-		right = valToPtr(int(val))
+		right = new(int(val))
 	}
 
 	// Apply based on operator
@@ -199,7 +200,7 @@ func parseObjectSchema(t string, params string) (Schema, error) {
 	handleDefault := func(p string) (bool, error) {
 		// Parse based on schema type
 		if p == "null" {
-			out.Default = valToPtr(any(nil))
+			out.Default = new(any(nil))
 			return true, nil
 		}
 		switch out.Type {
@@ -208,25 +209,25 @@ func parseObjectSchema(t string, params string) (Schema, error) {
 			if err != nil {
 				return false, fmt.Errorf("invalid integer default value: %s", p)
 			}
-			out.Default = valToPtr(any(int(val)))
+			out.Default = new(any(int(val)))
 		case "number":
 			val, err := strconv.ParseFloat(p, 64)
 			if err != nil {
 				return false, fmt.Errorf("invalid number default value: %s", p)
 			}
-			out.Default = valToPtr(any(val))
+			out.Default = new(any(val))
 		case "boolean":
 			switch p {
 			case "true":
-				out.Default = valToPtr(any(true))
+				out.Default = new(any(true))
 			case "false":
-				out.Default = valToPtr(any(false))
+				out.Default = new(any(false))
 			default:
 				return false, fmt.Errorf("invalid boolean default value: %s", p)
 			}
 		case "string":
 			if s, ok := extractBetween(p, "\"", "\""); ok {
-				out.Default = valToPtr(any(s))
+				out.Default = new(any(s))
 			} else {
 				return false, fmt.Errorf("invalid string default value: %s", p)
 			}
@@ -240,7 +241,7 @@ func parseObjectSchema(t string, params string) (Schema, error) {
 		return out, nil
 	}
 
-	for _, param := range strings.Split(params, ",") {
+	for param := range strings.SplitSeq(params, ",") {
 		param = strings.TrimSpace(param)
 		if param == "" {
 			continue
