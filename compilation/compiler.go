@@ -18,6 +18,7 @@ type CompileContext struct {
 	out *Document
 
 	defaultResponses map[StatusCode]Response
+	defaultSecurity  []SecurityRequirement
 	compiledTraits   map[string]PrecompiledTrait
 }
 
@@ -87,6 +88,7 @@ func newCompileContext(input *docs.Document, output *Document) *CompileContext {
 
 func (c *CompileContext) CompileInfo() {
 	c.out.Info.Title = c.in.Info.Title
+	c.out.Info.Description = c.in.Info.Description
 	c.out.Info.Version = c.in.Info.Version
 }
 
@@ -273,7 +275,7 @@ func (c *CompileContext) evaluateTraits(traits []string) ([]docs.Trait, error) {
 	return out, nil
 }
 
-func (c *CompileContext) parseMethod(method *docs.Method, tags []string, path string) (*Operation, error) {
+func (c *CompileContext) parseMethod(method *docs.Method, tags []string, inheritedSecurity *docs.Security, path string) (*Operation, error) {
 	if method == nil {
 		return nil, nil
 	}
@@ -303,10 +305,16 @@ func (c *CompileContext) parseMethod(method *docs.Method, tags []string, path st
 		return nil, err
 	}
 
+	security, err := c.resolveSecurity(method.Security, inheritedSecurity)
+	if err != nil {
+		return nil, fmt.Errorf("%v: %w", path, err)
+	}
+
 	out := Operation{
 		OperationId: method.Id,
 		Summary:     method.Description,
 		Tags:        tags,
+		Security:    security,
 		Parameters:  make([]Parameter, 0),
 		Responses:   maps.Clone(c.defaultResponses),
 	}
@@ -427,31 +435,31 @@ func (c *CompileContext) ParsePaths() error {
 				Summary: "", //TODO: remove it or use later
 			}
 
-			if op, err := c.parseMethod(current.Get, current.Tags, currentPath); err != nil {
+			if op, err := c.parseMethod(current.Get, current.Tags, current.Security, currentPath); err != nil {
 				return fmt.Errorf("unable to parse method: %v", err)
 			} else {
 				outPath.Get = op
 			}
 
-			if op, err := c.parseMethod(current.Post, current.Tags, currentPath); err != nil {
+			if op, err := c.parseMethod(current.Post, current.Tags, current.Security, currentPath); err != nil {
 				return fmt.Errorf("unable to parse method: %v", err)
 			} else {
 				outPath.Post = op
 			}
 
-			if op, err := c.parseMethod(current.Put, current.Tags, currentPath); err != nil {
+			if op, err := c.parseMethod(current.Put, current.Tags, current.Security, currentPath); err != nil {
 				return fmt.Errorf("unable to parse method: %v", err)
 			} else {
 				outPath.Put = op
 			}
 
-			if op, err := c.parseMethod(current.Patch, current.Tags, currentPath); err != nil {
+			if op, err := c.parseMethod(current.Patch, current.Tags, current.Security, currentPath); err != nil {
 				return fmt.Errorf("unable to parse method: %v", err)
 			} else {
 				outPath.Patch = op
 			}
 
-			if op, err := c.parseMethod(current.Delete, current.Tags, currentPath); err != nil {
+			if op, err := c.parseMethod(current.Delete, current.Tags, current.Security, currentPath); err != nil {
 				return fmt.Errorf("unable to parse method: %v", err)
 			} else {
 				outPath.Delete = op
@@ -462,6 +470,9 @@ func (c *CompileContext) ParsePaths() error {
 
 		for nextPath, next := range current.Nested {
 			next.Tags = append(next.Tags, current.Tags...)
+			if next.Security == nil {
+				next.Security = current.Security
+			}
 			if err := collectPaths(path.Join(currentPath, nextPath), next); err != nil {
 				return err
 			}
@@ -488,11 +499,19 @@ func (c *CompileContext) Parse() error {
 		return err
 	}
 
+	if err := c.CompileSecuritySchemes(); err != nil {
+		return err
+	}
+
 	if err := c.ParseDefaultResponses(); err != nil {
 		return err
 	}
 
 	if err := c.compileTraits(); err != nil {
+		return err
+	}
+
+	if err := c.ParseDefaultSecurity(); err != nil {
 		return err
 	}
 
