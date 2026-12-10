@@ -63,7 +63,16 @@
                     "description": "Schema expression",
                     "type": "string",
                     "format": "schema-expression",
-                    "pattern": "^(?:(?:boolean|string|integer|number)\\??(?:\\([^)]+\\))?|<\\w+>(?:\\??\\[[^\\]]*\\])*\\??)$"
+                    "pattern": "^(?:null|(?:boolean|string|integer|number)\\??(?:\\((?:[^)\"]|\"(?:[^\"\\\\]|\\\\.)*\")+\\))?|<\\w+>\\??)(?:\\[\\s*(?:(?:\\*|\\d+(?::\\d*)?|:\\d+)(?:\\s*,\\s*(?:\\*|\\d+(?::\\d*)?|:\\d+))*)?\\s*\\]\\??)*$"
+                },
+                {
+                    "description": "Enum definitions",
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                        "description": "Enum item",
+                        "type": "string"
+                    }
                 },
                 {
                     "description": "Object definitions",
