@@ -57,8 +57,14 @@ type Schema struct {
 	Examples []any `json:"examples,omitempty" yaml:"examples,omitempty"`
 }
 
+// SchemaOrRef holds either an inline Schema or a $ref string.
+//
+// Nullability of an inline Schema lives in Schema.nullable; for a $ref there is
+// no Schema to put it on, so SchemaOrRef.nullable is used instead (refs only).
+// Both are rendered the same way: oneOf: [ {type: null}, <inner> ].
 type SchemaOrRef struct {
-	value any
+	value    any
+	nullable bool // only meaningful when value is a ref (string)
 }
 
 func (SchemaOrRef) IsEmpty() bool { return false }
@@ -70,9 +76,27 @@ func NewSchemaRef(ref string) SchemaOrRef {
 	}
 }
 
+// NewNullableSchemaRef is a $ref that also accepts null.
+func NewNullableSchemaRef(ref string) SchemaOrRef {
+	return SchemaOrRef{
+		value:    ref,
+		nullable: true,
+	}
+}
+
 func NewSchemaDef(schema Schema) SchemaOrRef {
 	return SchemaOrRef{
 		value: schema,
+	}
+}
+
+// nullableOneOf wraps inner as: oneOf: [ {type: null}, inner ].
+func nullableOneOf(inner any) map[string]any {
+	return map[string]any{
+		"oneOf": []any{
+			map[string]string{"type": string(SchemaNull)},
+			inner,
+		},
 	}
 }
 
@@ -89,22 +113,32 @@ func (p Properties) MarshalYAML() (any, error) {
 	return s, nil
 }
 
-func (t Schema) marshalYAML(nullable bool) (any, error) {
-	if nullable {
-		// produce: oneOf: [ {type: "null"}, <schema-without-nullable> ]
-		nonNull := t
-		nonNull.nullable = false // ensure the inner schema is not nullable
+// Schema renders its own nullability, so it comes out right whether it is
+// marshaled directly or through SchemaOrRef. The local `plain` type has the same
+// fields and tags but none of the methods, which avoids infinite recursion.
 
-		return map[string]any{
-			"oneOf": []any{
-				map[string]string{"type": string(SchemaNull)},
-				nonNull,
-			},
-		}, nil
+func (t Schema) MarshalYAML() (any, error) {
+	type plain Schema
+
+	if t.nullable {
+		// produce: oneOf: [ {type: "null"}, <schema-without-nullable> ]
+		t.nullable = false
+		return nullableOneOf(plain(t)), nil
 	}
 
-	// default: marshal normally as the Schema struct (nullable field is internal)
-	return t, nil
+	return plain(t), nil
+}
+
+func (t Schema) MarshalJSON() ([]byte, error) {
+	type plain Schema
+
+	if t.nullable {
+		// produce: {"oneOf":[{"type":"null"}, <schema-without-nullable>]}
+		t.nullable = false
+		return json.Marshal(nullableOneOf(plain(t)))
+	}
+
+	return json.Marshal(plain(t))
 }
 
 func (t SchemaOrRef) MarshalYAML() (any, error) {
@@ -114,37 +148,39 @@ func (t SchemaOrRef) MarshalYAML() (any, error) {
 
 	switch v := t.value.(type) {
 	case string:
-		return map[string]string{"$ref": v}, nil
+		ref := map[string]string{"$ref": v}
+		if t.nullable {
+			return nullableOneOf(ref), nil
+		}
+		return ref, nil
 	case Schema:
-		return v.marshalYAML(v.nullable)
+		return v.MarshalYAML()
 	default:
 		return nil, fmt.Errorf("invalid SchemaOrRef value type: %T", v)
 	}
 }
+
 func (p Properties) MarshalJSON() ([]byte, error) {
 	buf := bytes.NewBuffer(nil)
 
 	buf.WriteByte('{')
 
 	for idx, el := range p {
-
-		bytes, err := json.Marshal(el.Name)
-
+		name, err := json.Marshal(el.Name)
 		if err != nil {
 			return nil, err
 		}
 
-		buf.Write(bytes)
+		buf.Write(name)
 
 		buf.WriteByte(':')
 
-		bytes, err = json.Marshal(el.Schema)
-
+		schema, err := json.Marshal(el.Schema)
 		if err != nil {
 			return nil, err
 		}
 
-		buf.Write(bytes)
+		buf.Write(schema)
 
 		if idx != (len(p) - 1) {
 			buf.WriteByte(',')
@@ -159,22 +195,14 @@ func (p Properties) MarshalJSON() ([]byte, error) {
 func (t SchemaOrRef) MarshalJSON() ([]byte, error) {
 	switch v := t.value.(type) {
 	case string:
-		// reference object: {"$ref": "..."}
-		return json.Marshal(map[string]string{"$ref": v})
-	case Schema:
-		// if schema is nullable, produce: {"oneOf":[{"type":"null"}, <schema-without-nullable>]}
-		if v.nullable {
-			nonNull := v
-			nonNull.nullable = false // avoid infinite recursion / re-wrapping
-
-			oneOf := []any{
-				map[string]string{"type": string(SchemaNull)},
-				nonNull,
-			}
-			return json.Marshal(map[string]any{"oneOf": oneOf})
+		// reference object: {"$ref": "..."}, wrapped in oneOf if nullable
+		ref := map[string]string{"$ref": v}
+		if t.nullable {
+			return json.Marshal(nullableOneOf(ref))
 		}
-		// normal schema
-		return json.Marshal(v)
+		return json.Marshal(ref)
+	case Schema:
+		return v.MarshalJSON() // handles nullable
 	default:
 		return nil, fmt.Errorf("invalid SchemaOrRef value type: %T", t.value)
 	}
@@ -202,6 +230,18 @@ func (t SchemaOrRef) MarshalJSON() ([]byte, error) {
 func (t SchemaOrRef) IsRef() bool {
 	_, ok := t.value.(string)
 	return ok
+}
+
+// IsNullable reports whether the value accepts null, for both refs and inline schemas.
+func (t SchemaOrRef) IsNullable() bool {
+	switch v := t.value.(type) {
+	case string:
+		return t.nullable
+	case Schema:
+		return v.nullable
+	default:
+		return false
+	}
 }
 
 func (t SchemaOrRef) GetRef() (string, bool) {
