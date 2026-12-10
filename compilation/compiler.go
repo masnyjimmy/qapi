@@ -33,6 +33,11 @@ func (p *PrecompiledTrait) compileSchema(schema docs.Schema, r *strings.Replacer
 		return docs.Schema{
 			Value: r.Replace(t),
 		}
+	case docs.Enum:
+		for idx, key := range t {
+			t[idx] = r.Replace(key)
+		}
+		return docs.Schema{Value: t}
 	case docs.Properties:
 
 		for idx, prop := range t {
@@ -114,6 +119,12 @@ func (c *CompileContext) ParseSchema(schema docs.Schema) (SchemaOrRef, error) {
 	switch v := schema.Value.(type) {
 	case string: // expr
 		return parseSchema(v)
+	case docs.Enum:
+		object := Schema{
+			Type: SchemaString,
+			Enum: v,
+		}
+		return NewSchemaDef(object), nil
 	case docs.Properties:
 		object := Schema{
 			Type:       SchemaObject,

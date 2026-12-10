@@ -1,9 +1,12 @@
 package docs
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/ast"
+	"github.com/goccy/go-yaml/parser"
 )
 
 // string or object, parsed in compiler
@@ -13,6 +16,8 @@ type Property struct {
 	Schema Schema
 }
 
+type Enum []string
+
 type Properties []Property
 
 type Schema struct {
@@ -20,46 +25,86 @@ type Schema struct {
 }
 
 func (s *Schema) UnmarshalYAML(data []byte) error {
-
-	// First, try to unmarshal as a string
-	var str string
-	if err := yaml.Unmarshal(data, &str); err == nil {
-		s.Value = str
-		return nil
+	file, err := parser.ParseBytes(data, 0)
+	if err != nil {
+		return fmt.Errorf("failed to parse schema: %w", err)
 	}
 
-	// If not a string, try to unmarshal as an object (map)
-	// We need to parse it manually to preserve order
-	var rawMap yaml.MapSlice
-	if err := yaml.Unmarshal(data, &rawMap); err != nil {
-		return fmt.Errorf("failed to unmarshal as string or object: %w", err)
+	if len(file.Docs) != 1 || file.Docs[0].Body == nil {
+		return fmt.Errorf("schema: expected exacly one non-empty YAML document")
 	}
 
-	// Convert MapSlice to Properties to preserve order
-	props := make(Properties, 0, len(rawMap))
-	for _, item := range rawMap {
-		name, ok := item.Key.(string)
-		if !ok {
-			return fmt.Errorf("property key must be a string, got %T", item.Key)
+	v, err := schemaFromNode(file.Docs[0].Body)
+	if err != nil {
+		return fmt.Errorf("schema: %w", err)
+	}
+	s.Value = v
+	return nil
+}
+
+func schemaFromNode(node ast.Node) (any, error) {
+	switch n := node.(type) {
+	case *ast.MappingNode:
+		return propertiesFromNodes(n.Values)
+
+	case *ast.MappingValueNode:
+		return propertiesFromNodes([]*ast.MappingValueNode{n})
+	case *ast.SequenceNode:
+		enum := make(Enum, 0, len(n.Values))
+		for i, item := range n.Values {
+			str, err := scalarString(item)
+			if err != nil {
+				return nil, fmt.Errorf("enum item %d: %w", i, err)
+			}
+			enum = append(enum, str)
 		}
+		return enum, nil
+	case *ast.NullNode:
+		return nil, errAt(node, "schema must be a string, list, or object, got null")
 
-		// Marshal the value back to YAML and unmarshal into Schema
-		valueBytes, err := yaml.Marshal(item.Value)
+	default:
+		return scalarString(node)
+	}
+
+}
+
+func propertiesFromNodes(values []*ast.MappingValueNode) (Properties, error) {
+	props := make(Properties, 0, len(values))
+	for _, kv := range values {
+		name, err := scalarString(kv.Key)
 		if err != nil {
-			return fmt.Errorf("failed to marshal property value: %w", err)
+			return nil, fmt.Errorf("property key: %w", err)
 		}
 
-		var propSchema Schema
-		if err := yaml.Unmarshal(valueBytes, &propSchema); err != nil {
-			return fmt.Errorf("failed to unmarshal property schema: %w", err)
+		schema, err := schemaFromNode(kv.Value)
+		if err != nil {
+			return nil, fmt.Errorf("property %q: %w", name, err)
 		}
 
 		props = append(props, Property{
 			Name:   name,
-			Schema: propSchema,
+			Schema: Schema{Value: schema},
 		})
 	}
+	return props, nil
+}
 
-	s.Value = props
-	return nil
+func scalarString(node ast.Node) (string, error) {
+	switch node.(type) {
+	case *ast.MappingNode, *ast.MappingValueNode, *ast.SequenceNode:
+		return "", errAt(node, "expected a scalar value")
+	}
+	var str string
+	if err := yaml.NodeToValue(node, &str); err != nil {
+		return "", errAt(node, "expected a string: %v", err)
+	}
+	return str, nil
+}
+
+func errAt(node ast.Node, format string, args ...any) error {
+	msg := fmt.Sprintf(format, args...)
+	if tk := node.GetToken(); tk != nil && tk.Position != nil {
+		return fmt.Errorf("line %d, column %d: %s", tk.Position.Line, tk.Position.Column, msg)
+	}
+	return errors.New(msg)
 }

@@ -41,6 +41,8 @@ type Schema struct {
 
 	Format string `json:"format,omitempty" yaml:"format,omitempty"`
 
+	Enum []string `json:"enum,omitempty" yaml:"enum,omitempty"`
+
 	UniqueItems bool `json:"uniqueItems,omitempty" yaml:"uniqueItems,omitempty"`
 
 	Minimum *int `json:"minimum,omitempty" yaml:"minimum,omitempty"`
